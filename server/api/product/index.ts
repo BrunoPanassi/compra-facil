@@ -1,30 +1,32 @@
-import { defineEventHandler, readBody } from 'h3';
+import { validId, queryIds } from '~/server/utils/validation';
+import { apiHandler } from '~/server/utils/api-handler';
+import { readBody } from 'h3';
 import { ProductService } from '~/server/services/ProductService';
 
-const service = new ProductService();
 
-export default defineEventHandler(async (event) => {
+export default apiHandler(async (event) => {
+  const service = new ProductService();
   const method = event.method;
 
   if (method === 'GET') {
     const query = getQuery(event);
-    const page = parseInt(query.page as string);
-    const perPage = parseInt(query.perPage as string);
-    const search = (query.search as string);
-    const prop = (query.prop as string || '');
-    if (prop) {
+    const page = query.page === undefined ? 1 : Number(query.page);
+    const perPage = query.perPage === undefined ? 10 : Number(query.perPage);
+    const search = query.search === undefined ? '' : query.search as string;
+    const prop = query.prop === undefined ? 'name' : query.prop as string;
+    if (query.prop || query.page !== undefined || query.perPage !== undefined || query.search !== undefined) {
       return await service.getPaginated({
         prop, search, page, perPage
       });
     }
 
-    const ids = (query.ids as number[])
+    const ids = queryIds(query.ids)
     if (ids?.length) {
-      return await service.getByIds(ids)
+      return await service.getByIds([...ids])
     }
 
-    const id = parseInt(query.id as string)
-    if (id) {
+    if (query.id !== undefined) {
+      const id = validId(query.id)
       return await service.findById(id)
     }
     return await service.findAll()

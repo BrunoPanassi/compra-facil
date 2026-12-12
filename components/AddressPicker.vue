@@ -8,13 +8,14 @@
       v-model="query"
       v-model:search="search"
       :items="results"
+      :loading="inputLoading"
       hide-selected
+      hide-no-data
       item-value="id"
       item-title="name"
       return-object
       clearable
       no-filter
-      auto-select-first="exact"
       variant="solo-filled"
       label="Pesquise por um endereço"
       @update:model-value="pickAddress"
@@ -23,7 +24,7 @@
     <!-- Campo de busca com autocomplete -->
 
     <!-- Mapa Leaflet com marcação dos coords selecionados -->
-    <MapUI :selected-coords="selectedCoords"/>
+    <MapUI :selected-coords="selectedCoords" @on-map-click="onMapClick"/>
   </div>
 </template>
 
@@ -32,6 +33,7 @@ import { ref } from 'vue';
 import { SearchAddress } from '~/server/services/SearchAddress';
 import { useGeolocation } from '~/server/services/UserLocationService';
 import { debounce } from 'lodash-es';
+import { Address, Coordinates, AddressCoordinates } from '~/types/Address';
 
 const {
   location,
@@ -41,19 +43,49 @@ const {
   loadStoredLocation
 } = useGeolocation()
 
+const props = defineProps({
+  getUserLocation: {
+    type: Boolean,
+    default: true
+  },
+  lat: {
+    type: Number,
+    required: false
+  },
+  lon: {
+    type: Number,
+    required: false
+  },
+  displayName: {
+    type: String,
+    required: false
+  }
+})
+
+const setPropsLatitudeLongitude = () => {
+  if (!!props.lat?.toString() && !!props.lon?.toString()) {
+    selectedCoords.value.lat = Number.parseFloat(props.lat.toString())
+    selectedCoords.value.lon = Number.parseFloat(props.lon.toString())
+    selectedCoords.value.display_name = props?.displayName ?? ""
+    query.value = props?.displayName ?? ""
+  }
+}
+
 onMounted(async () => {
+  if (props.getUserLocation) {
+    // Primeiro tenta recuperar a localização salva
+    const storedLocation = loadStoredLocation()
 
-  // Primeiro tenta recuperar a localização salva
-  const storedLocation = loadStoredLocation()
+    if (storedLocation) {
+      return
+    }
 
-  if (storedLocation) {
-    return
+    // Não existe localização salva.
+    // Solicita permissão ao navegador.
+    await getLocation()
   }
 
-  // Não existe localização salva.
-  // Solicita permissão ao navegador.
-  await getLocation()
-
+  setPropsLatitudeLongitude()
 })
 
 const loadLocation = async () => {
@@ -61,20 +93,13 @@ const loadLocation = async () => {
 }
 
 const emit = defineEmits<{
-  (e: 'select', coords: { lat: number; lon: number; display_name: string }): void;
+  (e: 'select', addressCoordinates: AddressCoordinates): void;
 }>();
 
-interface Address {
-  id: number, 
-  name: string,
-  lat: number,
-  lon: number
-}
-
-const query = ref('') as any;
-const search = ref('')
+const query = ref(null) as any;
+const search = ref()
 const results = ref<Array<Address>>();
-const selectedCoords = ref<{ lat: number; lon: number; display_name: string }>({
+const selectedCoords = ref<Coordinates>({
   lat: 0,
   lon: 0,
   display_name: ''
@@ -84,6 +109,7 @@ let controller: AbortController | null = null;
 
 const searchAddress = new SearchAddress();
 
+const inputLoading = ref(false)
 const onInput = debounce(async (value: string) => {
   if (!value || value.length < 3) {
     results.value = [];
@@ -91,6 +117,7 @@ const onInput = debounce(async (value: string) => {
   }
 
   try {
+    inputLoading.value = true
     const url = await searchAddress.getUrl(value)
 
     const res = await $fetch(url.url, {
@@ -109,7 +136,12 @@ const onInput = debounce(async (value: string) => {
         id: properties.osm_id,
         name: `${properties.name}, ${properties.city}, ${properties.state} - ${properties.postcode}`,
         lat,
-        lon
+        lon,
+        postcode: properties.postcode,
+        district: properties.district,
+        street: properties.name,
+        city: properties.city,
+        state: properties.state
       }
     })
   } catch (error: any) {
@@ -119,8 +151,22 @@ const onInput = debounce(async (value: string) => {
 
     console.error('Erro ao buscar endereço:', error)
     results.value = []
+  } finally {
+    inputLoading.value = false
   }
 }, 600)
+
+function onMapClick(latLon: { lat: number, lon: number}) {
+  const { lat, lon } = latLon
+  if (lat && lon) {
+    selectedCoords.value.lat = lat
+    selectedCoords.value.lon = lon
+    emit('select', {
+      address: null,
+      coordinates: selectedCoords.value
+    });
+  }
+}
 
 function pickAddress(item: Address) {
   if (item) {
@@ -131,7 +177,10 @@ function pickAddress(item: Address) {
     };
     results.value = [];
     query.value = item.name;
-    emit('select', selectedCoords.value);
+    emit('select', {
+      address: item,
+      coordinates: selectedCoords.value
+    });
   }
 }
 
@@ -148,7 +197,10 @@ watch(() => location.value, () => {
       display_name: "Atual localização"
     };
     results.value = [];
-    emit('select', selectedCoords.value);
+    emit('select', {
+      address: null,
+      coordinates: selectedCoords.value
+    });
   }
 }, { immediate: true})
 

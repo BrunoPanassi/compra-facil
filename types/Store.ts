@@ -2,17 +2,17 @@ export interface Store {
   id: number;
   name: string;
   street: string;
-  nr: number;
+  nr: number|null;
   neighbr: string;
   city: string;
   state: string;
-  zip: number;
+  zip: string|null;
   lat: number,
   lon: number,
   owner_id: number;
   description: string;
-  cellphone: number;
-  cellphone_second?: number;
+  cellphone: string|null;
+  cellphone_second?: string;
   email: string;
   facebook?: string;
   instagram?: string;
